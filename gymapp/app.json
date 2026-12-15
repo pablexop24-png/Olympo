@@ -12,6 +12,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.olympo.gymapp",
       "adaptiveIcon": {
         "backgroundColor": "#0B0F17",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -26,7 +27,26 @@
     "plugins": [
       "expo-sqlite",
       "expo-router",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-notifications",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "OlympoStreak",
+              "label": "Racha Olympo",
+              "description": "Muestra tu racha actual de entrenamientos y abre Olympo al tocar.",
+              "minWidth": "180dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 3,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

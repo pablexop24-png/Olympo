@@ -26,7 +26,10 @@ interface MonthHeatmapCardProps {
   today: string;
 }
 
-export function MonthHeatmapCard({ sessions, today }: MonthHeatmapCardProps) {
+export const MonthHeatmapCard = React.memo(function MonthHeatmapCard({
+  sessions,
+  today,
+}: MonthHeatmapCardProps) {
   const theme = useTheme();
   const [monthOffset, setMonthOffset] = useState(0);
   const [selectedCell, setSelectedCell] = useState<CalendarHeatmapCell | null>(
@@ -365,7 +368,7 @@ export function MonthHeatmapCard({ sessions, today }: MonthHeatmapCardProps) {
       </View>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

@@ -25,7 +25,10 @@ export function formatLevelUpMessage(events: readonly LevelUpEvent[]): string {
   return `¡${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]} subieron de nivel!`;
 }
 
-export function LevelUpBanner({ events, onDismiss }: LevelUpBannerProps) {
+export const LevelUpBanner = React.memo(function LevelUpBanner({
+  events,
+  onDismiss,
+}: LevelUpBannerProps) {
   const theme = useTheme();
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(-10)).current;
@@ -114,7 +117,7 @@ export function LevelUpBanner({ events, onDismiss }: LevelUpBannerProps) {
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {

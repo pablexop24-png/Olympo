@@ -6,6 +6,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/features/planning/auth/AuthProvider';
 import { LoadingView } from '@/components/ScreenState';
 import { useTheme } from '@/lib/theme';
+import { registerAndroidStreakWidget } from '@/features/progress/widget/registerWidget';
+
+registerAndroidStreakWidget();
 
 function RootNavigator() {
   const { session, loading } = useAuth();

@@ -13,7 +13,7 @@ interface StreakCardProps {
   trainedToday: boolean;
 }
 
-export function StreakCard({
+export const StreakCard = React.memo(function StreakCard({
   currentStreak,
   bestStreak,
   trainedToday,
@@ -182,7 +182,7 @@ export function StreakCard({
       </View>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

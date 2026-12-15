@@ -9,7 +9,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ErrorState, LoadingView } from '@/components/ScreenState';
+import { ErrorState } from '@/components/ScreenState';
+import { MusclesDetailSkeleton } from '../components/ProgressSkeletons';
 import { useTheme } from '@/lib/theme';
 import {
   MUSCLE_GROUPS,
@@ -119,7 +120,7 @@ export default function MusclesDetailScreen() {
         edges={['bottom']}
         style={[styles.safe, { backgroundColor: theme.colors.background }]}
       >
-        <LoadingView message="Cargando progreso muscular..." />
+        <MusclesDetailSkeleton />
       </SafeAreaView>
     );
   }

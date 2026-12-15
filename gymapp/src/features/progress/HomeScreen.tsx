@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/features/planning/auth/AuthProvider';
-import { ErrorState, LoadingView } from '@/components/ScreenState';
+import { ErrorState } from '@/components/ScreenState';
 import { formatDayLongEs, getTodayLocal } from '@/lib/dates';
 import { useTheme } from '@/lib/theme';
 import {
@@ -28,16 +28,26 @@ import {
 import { AttendanceChartCard } from './components/AttendanceChartCard';
 import { LevelUpBanner } from './components/LevelUpBanner';
 import { MonthHeatmapCard } from './components/MonthHeatmapCard';
+import { HomeSkeleton } from './components/ProgressSkeletons';
+import { ReminderModal } from './components/ReminderModal';
 import { StreakCard } from './components/StreakCard';
 import { useLevelUpDetector } from './hooks/useLevelUpDetector';
 import { useMuscleProgress } from './hooks/useMuscleProgress';
 import { useSessions } from './hooks/useSessions';
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  configureNotificationHandler,
+  loadReminderSettings,
+  syncGymReminders,
+  type GymReminderSettings,
+} from './notifications/gymReminder';
 import {
   countSessions,
   currentStreak,
   hasSessionOnDate,
   longestStreak,
 } from './utils/stats';
+import { syncStreakWidget } from './widget/widgetStorage';
 
 function pluralize(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : plural;
@@ -49,6 +59,16 @@ export default function HomeScreen() {
   const { user } = useAuth();
 
   const [today, setToday] = useState<string>(() => getTodayLocal());
+  const [reminderModalVisible, setReminderModalVisible] = useState(false);
+  const [reminderSettings, setReminderSettings] = useState<GymReminderSettings>(
+    DEFAULT_REMINDER_SETTINGS
+  );
+  const [reminderCount, setReminderCount] = useState(0);
+  const [reminderNextLabel, setReminderNextLabel] = useState<string | null>(
+    null
+  );
+  const [reminderSaving, setReminderSaving] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   const {
     sessions,
@@ -69,16 +89,65 @@ export default function HomeScreen() {
     refresh: refreshProgress,
   } = useMuscleProgress();
 
+  // Configurar handler de notificaciones y cargar preferencia guardada del usuario
+  useEffect(() => {
+    configureNotificationHandler();
+    if (!user?.id) {
+      setReminderSettings(DEFAULT_REMINDER_SETTINGS);
+      setReminderCount(0);
+      setReminderNextLabel(null);
+      return;
+    }
+
+    let cancelled = false;
+    loadReminderSettings(user.id).then((loaded) => {
+      if (cancelled) return;
+      setReminderSettings(loaded);
+      if (loaded.enabled) {
+        void syncGymReminders(user.id, loaded, { requestPermission: false }).then(
+          (res) => {
+            if (cancelled) return;
+            setReminderSettings(res.settings);
+            setReminderCount(res.scheduledCount);
+            setReminderNextLabel(res.nextLabel);
+          }
+        );
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // Actualizar fecha local y resincronizar recordatorios al volver a Inicio
   useFocusEffect(
     useCallback(() => {
       const currentDay = getTodayLocal();
       setToday((prev) => (prev === currentDay ? prev : currentDay));
-    }, [])
+
+      if (user?.id && reminderSettings.enabled) {
+        void syncGymReminders(user.id, reminderSettings, {
+          requestPermission: false,
+        }).then((res) => {
+          setReminderSettings(res.settings);
+          setReminderCount(res.scheduledCount);
+          setReminderNextLabel(res.nextLabel);
+        });
+      }
+    }, [user?.id, reminderSettings.enabled, reminderSettings.hour, reminderSettings.minute])
   );
 
   const loading = sessionsLoading || progressLoading;
   const refreshing = sessionsRefreshing || progressRefreshing;
   const error = sessionsError ?? progressError;
+
+  // B9: Mantener sincronizado el snapshot del widget Android con la racha real
+  useEffect(() => {
+    if (!sessionsLoading && !sessionsError && user?.id) {
+      void syncStreakWidget(sessions, today);
+    }
+  }, [sessions, sessionsLoading, sessionsError, today, user?.id]);
 
   const muscleLevels = useMemo(
     () => pointsMapToLevels(pointsByMuscle),
@@ -105,6 +174,29 @@ export default function HomeScreen() {
     setToday(getTodayLocal());
     void Promise.all([refetchSessions(), refetchProgress()]);
   }, [refetchSessions, refetchProgress]);
+
+  const handleSaveReminder = useCallback(
+    async (
+      next: Pick<GymReminderSettings, 'enabled' | 'hour' | 'minute'>
+    ) => {
+      if (!user?.id) return;
+      setReminderSaving(true);
+      setReminderError(null);
+      const res = await syncGymReminders(user.id, next, {
+        requestPermission: true,
+      });
+      setReminderSaving(false);
+      setReminderSettings(res.settings);
+      setReminderCount(res.scheduledCount);
+      setReminderNextLabel(res.nextLabel);
+      if (res.error) {
+        setReminderError(res.error);
+        return;
+      }
+      setReminderModalVisible(false);
+    },
+    [user?.id]
+  );
 
   const stats = useMemo(() => {
     const streak = currentStreak(sessions, today);
@@ -152,34 +244,75 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {!loading && !error && sessions.length > 0 ? (
-          <View
-            style={[
-              styles.totalPill,
+        <View style={styles.headerActions}>
+          {!loading && !error && sessions.length > 0 ? (
+            <View
+              style={[
+                styles.totalPill,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                },
+              ]}
+            >
+              <Ionicons
+                name="barbell-outline"
+                size={14}
+                color={theme.colors.primary}
+              />
+              <Text style={[styles.totalPillText, { color: theme.colors.text }]}>
+                {sessions.length}{' '}
+                {pluralize(sessions.length, 'sesión', 'sesiones')}
+              </Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              reminderSettings.enabled
+                ? 'Configurar recordatorio diario de gym (activo)'
+                : 'Configurar recordatorio diario de gym'
+            }
+            onPress={() => {
+              setReminderError(null);
+              setReminderModalVisible(true);
+            }}
+            style={({ pressed }) => [
+              styles.bellButton,
               {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
+                backgroundColor: reminderSettings.enabled
+                  ? theme.colors.primaryMuted
+                  : theme.colors.surface,
+                borderColor: reminderSettings.enabled
+                  ? theme.colors.primary
+                  : theme.colors.border,
+                opacity: pressed ? 0.78 : 1,
               },
             ]}
           >
             <Ionicons
-              name="barbell-outline"
-              size={14}
-              color={theme.colors.primary}
+              name={
+                reminderSettings.enabled
+                  ? 'notifications'
+                  : 'notifications-outline'
+              }
+              size={18}
+              color={
+                reminderSettings.enabled
+                  ? theme.colors.primary
+                  : theme.colors.text
+              }
             />
-            <Text style={[styles.totalPillText, { color: theme.colors.text }]}>
-              {sessions.length}{' '}
-              {pluralize(sessions.length, 'sesión', 'sesiones')}
-            </Text>
-          </View>
-        ) : null}
+          </Pressable>
+        </View>
       </View>
 
       {/* B8: Aviso discreto de subida de nivel sin bloquear la pantalla */}
       <LevelUpBanner events={levelUps} onDismiss={dismissLevelUps} />
 
       {loading ? (
-        <LoadingView message="Cargando tu progreso..." />
+        <HomeSkeleton />
       ) : error ? (
         <ErrorState message={error} onRetry={handleRetry} />
       ) : (
@@ -486,6 +619,18 @@ export default function HomeScreen() {
           </View>
         </ScrollView>
       )}
+
+      {/* B10: Modal de recordatorio diario de entrenamiento */}
+      <ReminderModal
+        visible={reminderModalVisible}
+        settings={reminderSettings}
+        scheduledCount={reminderCount}
+        nextLabel={reminderNextLabel}
+        saving={reminderSaving}
+        error={reminderError}
+        onClose={() => setReminderModalVisible(false)}
+        onSave={handleSaveReminder}
+      />
     </SafeAreaView>
   );
 }
@@ -497,7 +642,12 @@ interface StatMiniCardProps {
   accentColor: string;
 }
 
-function StatMiniCard({ label, value, icon, accentColor }: StatMiniCardProps) {
+const StatMiniCard = React.memo(function StatMiniCard({
+  label,
+  value,
+  icon,
+  accentColor,
+}: StatMiniCardProps) {
   const theme = useTheme();
   return (
     <View
@@ -528,7 +678,7 @@ function StatMiniCard({ label, value, icon, accentColor }: StatMiniCardProps) {
       </Text>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   safe: {
@@ -546,6 +696,11 @@ const styles = StyleSheet.create({
   headerTitleBlock: {
     flex: 1,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   title: {
     fontSize: 26,
     fontWeight: '800',
@@ -559,7 +714,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 9999,
     borderWidth: 1,
@@ -567,6 +722,14 @@ const styles = StyleSheet.create({
   totalPillText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  bellButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scrollContent: {
     padding: 16,

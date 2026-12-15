@@ -34,7 +34,7 @@ interface AttendanceChartCardProps {
   today: string;
 }
 
-export function AttendanceChartCard({
+export const AttendanceChartCard = React.memo(function AttendanceChartCard({
   sessions,
   today,
 }: AttendanceChartCardProps) {
@@ -339,7 +339,7 @@ export function AttendanceChartCard({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

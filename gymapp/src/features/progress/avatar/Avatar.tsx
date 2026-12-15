@@ -116,7 +116,7 @@ function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
-export function Avatar({
+export const Avatar = React.memo(function Avatar({
   levels,
   size = 180,
   view = 'front',
@@ -311,7 +311,7 @@ export function Avatar({
       ) : null}
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {
