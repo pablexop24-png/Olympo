@@ -10,16 +10,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { MuscleBadge } from '@/components/MuscleBadge';
-import { EmptyState, ErrorState, LoadingView } from '@/components/ScreenState';
+import { useAuth } from '@/features/planning/auth/AuthProvider';
+import { ErrorState, LoadingView } from '@/components/ScreenState';
 import { formatDayLongEs, getTodayLocal } from '@/lib/dates';
 import { useTheme } from '@/lib/theme';
 import {
   MUSCLE_GROUPS,
   MUSCLE_GROUP_COLORS,
   MUSCLE_GROUP_LABELS,
-  type MuscleGroup,
 } from '@/lib/types';
+import { Avatar } from './avatar/Avatar';
+import {
+  getAvatarRankSummary,
+  getMuscleLevelProgress,
+  pointsMapToLevels,
+} from './avatar/levels';
+import { AttendanceChartCard } from './components/AttendanceChartCard';
+import { LevelUpBanner } from './components/LevelUpBanner';
+import { MonthHeatmapCard } from './components/MonthHeatmapCard';
+import { StreakCard } from './components/StreakCard';
+import { useLevelUpDetector } from './hooks/useLevelUpDetector';
 import { useMuscleProgress } from './hooks/useMuscleProgress';
 import { useSessions } from './hooks/useSessions';
 import {
@@ -27,18 +37,7 @@ import {
   currentStreak,
   hasSessionOnDate,
   longestStreak,
-  monthlyCounts,
-  weeklyCounts,
-  yearlyCounts,
-  type CountBucket,
-  type StatsRange,
 } from './utils/stats';
-
-const RANGE_OPTIONS: ReadonlyArray<{ key: StatsRange; label: string }> = [
-  { key: 'week', label: 'Semana' },
-  { key: 'month', label: 'Mes' },
-  { key: 'year', label: 'Año' },
-];
 
 function pluralize(count: number, singular: string, plural: string): string {
   return count === 1 ? singular : plural;
@@ -47,9 +46,9 @@ function pluralize(count: number, singular: string, plural: string): string {
 export default function HomeScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const { user } = useAuth();
 
   const [today, setToday] = useState<string>(() => getTodayLocal());
-  const [chartRange, setChartRange] = useState<StatsRange>('week');
 
   const {
     sessions,
@@ -81,6 +80,22 @@ export default function HomeScreen() {
   const refreshing = sessionsRefreshing || progressRefreshing;
   const error = sessionsError ?? progressError;
 
+  const muscleLevels = useMemo(
+    () => pointsMapToLevels(pointsByMuscle),
+    [pointsByMuscle]
+  );
+
+  const rankSummary = useMemo(
+    () => getAvatarRankSummary(muscleLevels),
+    [muscleLevels]
+  );
+
+  const { levelUps, highlightedGroups, dismissLevelUps } = useLevelUpDetector(
+    user?.id ?? null,
+    muscleLevels,
+    !progressLoading && !progressError
+  );
+
   const handleRefresh = useCallback(() => {
     setToday(getTodayLocal());
     void Promise.all([refreshSessions(), refreshProgress()]);
@@ -109,33 +124,16 @@ export default function HomeScreen() {
     };
   }, [sessions, today]);
 
-  const chartBuckets: CountBucket[] = useMemo(() => {
-    if (chartRange === 'week') {
-      return weeklyCounts(sessions, 8, today);
-    }
-    if (chartRange === 'month') {
-      return monthlyCounts(sessions, 6, today);
-    }
-    return yearlyCounts(sessions, 3, today);
-  }, [sessions, chartRange, today]);
-
-  const maxChartCount = useMemo(
-    () => Math.max(1, ...chartBuckets.map((b) => b.count)),
-    [chartBuckets]
-  );
-
   const sortedMuscles = useMemo(() => {
     return [...MUSCLE_GROUPS]
-      .map((group) => ({ group, points: pointsByMuscle[group] }))
-      .sort((a, b) => b.points - a.points);
+      .map((group) => ({
+        group,
+        info: getMuscleLevelProgress(pointsByMuscle[group]),
+      }))
+      .sort((a, b) => b.info.points - a.info.points);
   }, [pointsByMuscle]);
 
-  const topMuscle: MuscleGroup | null =
-    sortedMuscles[0] && sortedMuscles[0].points > 0
-      ? sortedMuscles[0].group
-      : null;
-
-  const maxMusclePoints = Math.max(1, sortedMuscles[0]?.points ?? 1);
+  const hasLevelUpHighlight = highlightedGroups.length > 0;
 
   return (
     <SafeAreaView
@@ -177,30 +175,13 @@ export default function HomeScreen() {
         ) : null}
       </View>
 
+      {/* B8: Aviso discreto de subida de nivel sin bloquear la pantalla */}
+      <LevelUpBanner events={levelUps} onDismiss={dismissLevelUps} />
+
       {loading ? (
         <LoadingView message="Cargando tu progreso..." />
       ) : error ? (
         <ErrorState message={error} onRetry={handleRetry} />
-      ) : sessions.length === 0 ? (
-        <ScrollView
-          contentContainerStyle={styles.emptyScroll}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              tintColor={theme.colors.primary}
-              colors={[theme.colors.primary]}
-            />
-          }
-        >
-          <EmptyState
-            icon="flame-outline"
-            title="Aún no has registrado entrenamientos"
-            subtitle="Completa una tarea de gym en la pestaña Semana para iniciar tu racha, ver tus estadísticas y evolucionar tu avatar."
-            actionLabel="Ir a Semana"
-            onAction={() => router.push('/(tabs)/week')}
-          />
-        </ScrollView>
       ) : (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -214,159 +195,145 @@ export default function HomeScreen() {
             />
           }
         >
-          {/* Fila superior: Racha (izquierda) + Espacio Avatar (derecha) */}
-          <View style={styles.topRow}>
+          {sessions.length === 0 ? (
             <View
               style={[
-                styles.heroCard,
+                styles.emptyBanner,
                 {
                   backgroundColor: theme.colors.surface,
-                  borderColor:
-                    stats.streak > 0
-                      ? theme.colors.accent
-                      : theme.colors.border,
+                  borderColor: `${theme.colors.primary}55`,
                 },
               ]}
             >
-              <View style={styles.heroCardHeader}>
+              <View style={styles.emptyBannerTop}>
                 <View
                   style={[
-                    styles.heroIconWrap,
-                    {
-                      backgroundColor:
-                        stats.streak > 0
-                          ? theme.colors.accentMuted
-                          : theme.colors.surfaceElevated,
-                    },
+                    styles.emptyIconCircle,
+                    { backgroundColor: theme.colors.primaryMuted },
                   ]}
                 >
                   <Ionicons
-                    name={stats.streak > 0 ? 'flame' : 'flame-outline'}
-                    size={20}
-                    color={
-                      stats.streak > 0
-                        ? theme.colors.accent
-                        : theme.colors.textMuted
-                    }
+                    name="flame-outline"
+                    size={22}
+                    color={theme.colors.primary}
                   />
                 </View>
+                <View style={styles.emptyBannerText}>
+                  <Text
+                    style={[
+                      styles.emptyBannerTitle,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    Aún no has registrado entrenamientos
+                  </Text>
+                  <Text
+                    style={[
+                      styles.emptyBannerSubtitle,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    Completa una tarea de gym en Semana para iniciar tu racha y
+                    hacer evolucionar tu avatar.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ir a la pestaña Semana"
+                onPress={() => router.push('/(tabs)/week')}
+                style={({ pressed }) => [
+                  styles.emptyBannerBtn,
+                  {
+                    backgroundColor: theme.colors.primary,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="calendar-outline"
+                  size={16}
+                  color={theme.colors.onPrimary}
+                />
+                <Text
+                  style={[
+                    styles.emptyBannerBtnText,
+                    { color: theme.colors.onPrimary },
+                  ]}
+                >
+                  Ir a Semana
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* Fila superior: Racha animada (izq.) + Avatar 3D interactivo (der.) */}
+          <View style={styles.topRow}>
+            <StreakCard
+              currentStreak={stats.streak}
+              bestStreak={stats.bestStreak}
+              trainedToday={stats.trainedToday}
+            />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Abrir detalle de progreso muscular y avatar"
+              onPress={() => router.push('/muscles')}
+              style={({ pressed }) => [
+                styles.avatarCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: hasLevelUpHighlight
+                    ? theme.colors.primary
+                    : theme.colors.border,
+                  opacity: pressed ? 0.88 : 1,
+                },
+              ]}
+            >
+              <View style={styles.avatarHeader}>
                 <Text
                   style={[
                     styles.cardEyebrow,
                     { color: theme.colors.textSecondary },
                   ]}
                 >
-                  RACHA
+                  AVATAR
                 </Text>
-              </View>
-
-              <View style={styles.streakValueRow}>
-                <Text style={[styles.streakNumber, { color: theme.colors.text }]}>
-                  {stats.streak}
-                </Text>
-                <Text
-                  style={[
-                    styles.streakUnit,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  {pluralize(stats.streak, 'día', 'días')}
-                </Text>
-              </View>
-
-              <View
-                style={[
-                  styles.statusChip,
-                  {
-                    backgroundColor: stats.trainedToday
-                      ? theme.colors.primaryMuted
-                      : stats.streak > 0
-                        ? theme.colors.accentMuted
-                        : theme.colors.surfaceElevated,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.statusChipText,
-                    {
-                      color: stats.trainedToday
-                        ? theme.colors.primary
-                        : stats.streak > 0
-                          ? theme.colors.accent
-                          : theme.colors.textMuted,
-                    },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {stats.trainedToday
-                    ? 'Hoy cumplido'
-                    : stats.streak > 0
-                      ? 'Entrena hoy'
-                      : 'Retoma hoy'}
-                </Text>
-              </View>
-
-              <Text
-                style={[styles.bestStreakText, { color: theme.colors.textMuted }]}
-              >
-                Mejor: {stats.bestStreak}{' '}
-                {pluralize(stats.bestStreak, 'día', 'días')}
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.heroCard,
-                styles.avatarCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.cardEyebrow,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                AVATAR
-              </Text>
-
-              <View
-                style={[
-                  styles.avatarPlaceholder,
-                  {
-                    backgroundColor: theme.colors.surfaceElevated,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              >
                 <Ionicons
-                  name="body-outline"
-                  size={44}
-                  color={theme.colors.primary}
+                  name="chevron-forward"
+                  size={15}
+                  color={theme.colors.textMuted}
                 />
               </View>
 
-              <Text style={[styles.avatarPoints, { color: theme.colors.text }]}>
-                {totalPoints} {pluralize(totalPoints, 'pto', 'pts')}
-              </Text>
+              <View style={styles.avatarStage}>
+                <Avatar
+                  levels={muscleLevels}
+                  size={134}
+                  view="front"
+                  highlightedGroups={highlightedGroups}
+                />
+              </View>
 
-              {topMuscle ? (
-                <MuscleBadge group={topMuscle} compact />
-              ) : (
+              <View style={styles.avatarFooter}>
+                <Text
+                  style={[styles.avatarRank, { color: theme.colors.text }]}
+                  numberOfLines={1}
+                >
+                  {rankSummary.rankLabel}
+                </Text>
                 <Text
                   style={[
-                    styles.avatarHint,
-                    { color: theme.colors.textMuted },
+                    styles.avatarPoints,
+                    { color: theme.colors.primary },
                   ]}
+                  numberOfLines={1}
                 >
-                  Sin puntos aún
+                  {totalPoints} {pluralize(totalPoints, 'pto', 'pts')}
                 </Text>
-              )}
-            </View>
+              </View>
+            </Pressable>
           </View>
 
           {/* Tarjetas de estadísticas: Semana / Mes / Año */}
@@ -391,136 +358,13 @@ export default function HomeScreen() {
             />
           </View>
 
-          {/* Sección de gráfica de asistencia */}
-          <View
-            style={[
-              styles.sectionCard,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-              },
-            ]}
-          >
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text
-                  style={[styles.sectionTitle, { color: theme.colors.text }]}
-                >
-                  Asistencia
-                </Text>
-                <Text
-                  style={[
-                    styles.sectionSubtitle,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  {chartRange === 'week'
-                    ? 'Últimas 8 semanas'
-                    : chartRange === 'month'
-                      ? 'Últimos 6 meses'
-                      : 'Últimos 3 años'}
-                </Text>
-              </View>
+          {/* B4: Gráfica de barras con selector Semana / Mes / Año */}
+          <AttendanceChartCard sessions={sessions} today={today} />
 
-              <View
-                style={[
-                  styles.segmentedControl,
-                  {
-                    backgroundColor: theme.colors.surfaceElevated,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              >
-                {RANGE_OPTIONS.map((opt) => {
-                  const active = chartRange === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      accessibilityLabel={`Ver asistencia por ${opt.label.toLowerCase()}`}
-                      onPress={() => setChartRange(opt.key)}
-                      style={[
-                        styles.segmentBtn,
-                        active && { backgroundColor: theme.colors.primary },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.segmentText,
-                          {
-                            color: active
-                              ? theme.colors.onPrimary
-                              : theme.colors.textSecondary,
-                          },
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+          {/* B5: Mini calendario de asistencia del mes (heatmap) */}
+          <MonthHeatmapCard sessions={sessions} today={today} />
 
-            <View style={styles.barsContainer}>
-              {chartBuckets.map((bucket, idx) => {
-                const isLatest = idx === chartBuckets.length - 1;
-                const ratio = bucket.count / maxChartCount;
-                const barHeight =
-                  bucket.count === 0 ? 4 : Math.max(12, Math.round(ratio * 104));
-
-                return (
-                  <View key={bucket.key} style={styles.barColumn}>
-                    <Text
-                      style={[
-                        styles.barCount,
-                        {
-                          color:
-                            bucket.count > 0
-                              ? theme.colors.text
-                              : theme.colors.textMuted,
-                        },
-                      ]}
-                    >
-                      {bucket.count}
-                    </Text>
-                    <View style={styles.barTrack}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          {
-                            height: barHeight,
-                            backgroundColor:
-                              bucket.count === 0
-                                ? theme.colors.border
-                                : isLatest
-                                  ? theme.colors.primary
-                                  : theme.colors.primaryDark,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text
-                      style={[
-                        styles.barLabel,
-                        {
-                          color: isLatest
-                            ? theme.colors.text
-                            : theme.colors.textSecondary,
-                        },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {bucket.label}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Resumen de progreso muscular */}
+          {/* Resumen de progreso muscular con acceso directo a B7 */}
           <View
             style={[
               styles.sectionCard,
@@ -543,18 +387,43 @@ export default function HomeScreen() {
                     { color: theme.colors.textSecondary },
                   ]}
                 >
-                  Puntos acumulados por grupo muscular
+                  Avance hacia el siguiente nivel
                 </Text>
               </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Ver detalle completo de músculos"
+                onPress={() => router.push('/muscles')}
+                style={({ pressed }) => [
+                  styles.detailLinkBtn,
+                  {
+                    backgroundColor: theme.colors.surfaceElevated,
+                    borderColor: theme.colors.border,
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.detailLinkText,
+                    { color: theme.colors.primary },
+                  ]}
+                >
+                  Detalle
+                </Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={14}
+                  color={theme.colors.primary}
+                />
+              </Pressable>
             </View>
 
             <View style={styles.musclesList}>
-              {sortedMuscles.map(({ group, points }) => {
+              {sortedMuscles.map(({ group, info }) => {
                 const color = MUSCLE_GROUP_COLORS[group];
-                const widthPercent =
-                  points === 0
-                    ? 0
-                    : Math.max(8, Math.round((points / maxMusclePoints) * 100));
+                const widthPercent = Math.round(info.progressRatio * 100);
 
                 return (
                   <View key={group} style={styles.muscleRow}>
@@ -571,6 +440,14 @@ export default function HomeScreen() {
                         >
                           {MUSCLE_GROUP_LABELS[group]}
                         </Text>
+                        <Text
+                          style={[
+                            styles.muscleLevelTag,
+                            { color: theme.colors.textMuted },
+                          ]}
+                        >
+                          Nv. {info.level}
+                        </Text>
                       </View>
                       <Text
                         style={[
@@ -578,7 +455,9 @@ export default function HomeScreen() {
                           { color: theme.colors.textSecondary },
                         ]}
                       >
-                        {points} {pluralize(points, 'pto', 'pts')}
+                        {info.isMaxLevel
+                          ? `${info.points} pts · Máx`
+                          : `${info.points}/${info.nextLevelPoints} pts`}
                       </Text>
                     </View>
 
@@ -593,8 +472,8 @@ export default function HomeScreen() {
                           style={[
                             styles.progressFill,
                             {
-                              width: `${widthPercent}%`,
-                              backgroundColor: color,
+                              width: `${Math.max(6, widthPercent)}%`,
+                              backgroundColor: theme.colors.primary,
                             },
                           ]}
                         />
@@ -689,91 +568,93 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  emptyScroll: {
-    flexGrow: 1,
-  },
   scrollContent: {
     padding: 16,
     paddingTop: 4,
     paddingBottom: 28,
     gap: 14,
   },
-  topRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  heroCard: {
-    flex: 1,
+  emptyBanner: {
     borderRadius: 16,
     borderWidth: 1,
     padding: 14,
-    gap: 8,
+    gap: 12,
   },
-  heroCardHeader: {
+  emptyBannerTop: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    alignItems: 'flex-start',
+    gap: 12,
   },
-  heroIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+  emptyIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptyBannerText: {
+    flex: 1,
+    gap: 3,
+  },
+  emptyBannerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  emptyBannerSubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  emptyBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  emptyBannerBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  topRow: {
+    flexDirection: 'row',
+    gap: 12,
   },
   cardEyebrow: {
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.7,
   },
-  streakValueRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 6,
-    marginTop: 2,
-  },
-  streakNumber: {
-    fontSize: 38,
-    fontWeight: '800',
-    letterSpacing: -1,
-  },
-  streakUnit: {
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  statusChip: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 9999,
-  },
-  statusChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  bestStreakText: {
-    fontSize: 12,
-    marginTop: 'auto',
-  },
   avatarCard: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  avatarHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  avatarPlaceholder: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    borderWidth: 1,
+  avatarStage: {
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 2,
   },
-  avatarPoints: {
-    fontSize: 14,
+  avatarFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  avatarRank: {
+    fontSize: 12,
     fontWeight: '700',
   },
-  avatarHint: {
-    fontSize: 11,
+  avatarPoints: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   statsRow: {
     flexDirection: 'row',
@@ -823,53 +704,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
-  segmentedControl: {
+  detailLinkBtn: {
     flexDirection: 'row',
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 3,
-    gap: 2,
-  },
-  segmentBtn: {
+    alignItems: 'center',
+    gap: 3,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 7,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
   },
-  segmentText: {
-    fontSize: 11,
+  detailLinkText: {
+    fontSize: 12,
     fontWeight: '700',
-  },
-  barsContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    gap: 6,
-    paddingTop: 8,
-  },
-  barColumn: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-  },
-  barCount: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  barTrack: {
-    height: 108,
-    width: '100%',
-    maxWidth: 28,
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-  },
-  barFill: {
-    width: '100%',
-    borderRadius: 6,
-  },
-  barLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    textAlign: 'center',
   },
   musclesList: {
     gap: 10,
@@ -895,6 +741,10 @@ const styles = StyleSheet.create({
   muscleName: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  muscleLevelTag: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   musclePoints: {
     fontSize: 12,

@@ -19,6 +19,40 @@ export interface CountBucket {
   endDate: string;
 }
 
+export interface CalendarHeatmapCell {
+  date: string;
+  dayNumber: number;
+  inMonth: boolean;
+  count: number;
+  intensity: 0 | 1 | 2 | 3;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export interface MonthHeatmapData {
+  year: number;
+  month: number;
+  monthLabel: string;
+  activeDays: number;
+  totalSessions: number;
+  weeks: CalendarHeatmapCell[][];
+}
+
+const MONTH_LONG_CAPITALIZED_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const;
+
 const MONTH_SHORT_CAPITALIZED_ES = [
   'Ene',
   'Feb',
@@ -360,3 +394,77 @@ export function monthSessionCountsByDay(
 
   return counts;
 }
+
+/**
+ * Construye la grilla mensual (lunes a domingo) para el mini calendario
+ * estilo heatmap del mes actual (o del mes/año indicado en `target`).
+ */
+export function buildMonthHeatmap(
+  sessions: readonly SessionLike[],
+  today: string = getTodayLocal(),
+  target?: { year: number; month: number }
+): MonthHeatmapData {
+  const safeToday = isValidDateString(today) ? today : getTodayLocal();
+  const parsedToday = parseLocalDate(safeToday);
+
+  const year = target?.year ?? parsedToday.getFullYear();
+  const month =
+    target && target.month >= 1 && target.month <= 12
+      ? target.month
+      : parsedToday.getMonth() + 1;
+
+  const monthIndex = month - 1;
+  const monthPrefix = `${year}-${pad2(month)}-`;
+  const countsByDay = monthSessionCountsByDay(sessions, year, month);
+
+  const firstOfMonth = `${year}-${pad2(month)}-01`;
+  const lastOfMonth = formatLocalDate(new Date(year, monthIndex + 1, 0, 12, 0, 0));
+
+  const gridStart = getWeekStartMonday(firstOfMonth);
+  const gridEnd = addDays(getWeekStartMonday(lastOfMonth), 6);
+
+  const weeks: CalendarHeatmapCell[][] = [];
+  let currentWeek: CalendarHeatmapCell[] = [];
+  let cursor = gridStart;
+  let activeDays = 0;
+  let totalSessions = 0;
+
+  while (cursor <= gridEnd) {
+    const inMonth = cursor.startsWith(monthPrefix);
+    const count = inMonth ? (countsByDay[cursor] ?? 0) : 0;
+    const intensity: 0 | 1 | 2 | 3 =
+      count <= 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : 3;
+
+    if (inMonth && count > 0) {
+      activeDays += 1;
+      totalSessions += count;
+    }
+
+    currentWeek.push({
+      date: cursor,
+      dayNumber: parseLocalDate(cursor).getDate(),
+      inMonth,
+      count,
+      intensity,
+      isToday: cursor === safeToday,
+      isFuture: cursor > safeToday,
+    });
+
+    if (currentWeek.length === 7) {
+      weeks.push(currentWeek);
+      currentWeek = [];
+    }
+
+    cursor = addDays(cursor, 1);
+  }
+
+  return {
+    year,
+    month,
+    monthLabel: `${MONTH_LONG_CAPITALIZED_ES[monthIndex]} ${year}`,
+    activeDays,
+    totalSessions,
+    weeks,
+  };
+}
+

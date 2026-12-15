@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  buildMonthHeatmap,
   countSessions,
   currentStreak,
   hasSessionOnDate,
@@ -290,6 +291,61 @@ describe('stats utils', () => {
         '2026-12-15': 2,
       });
       expect(monthSessionCountsByDay(sessions, 2026, 13)).toEqual({});
+    });
+
+    it('buildMonthHeatmap arma semanas lunes a domingo con intensidades y bordes del mes', () => {
+      const sessions = makeSessions([
+        '2026-11-30', // lunes previo fuera del mes (no debe contar en dic)
+        '2026-12-01', // martes (1 sesión -> intensity 1)
+        '2026-12-15', // hoy (2 sesiones -> intensity 2)
+        '2026-12-15',
+        '2026-12-20', // 3 sesiones -> intensity 3
+        '2026-12-20',
+        '2026-12-20',
+      ]);
+
+      const heatmap = buildMonthHeatmap(sessions, '2026-12-15');
+      expect(heatmap.year).toBe(2026);
+      expect(heatmap.month).toBe(12);
+      expect(heatmap.monthLabel).toBe('Diciembre 2026');
+      expect(heatmap.activeDays).toBe(3);
+      expect(heatmap.totalSessions).toBe(6);
+
+      // Todas las filas tienen 7 días (lunes a domingo)
+      for (const week of heatmap.weeks) {
+        expect(week).toHaveLength(7);
+      }
+
+      // 1 dic 2026 es martes -> primer día de la grilla es lunes 30 nov (inMonth: false)
+      expect(heatmap.weeks[0][0].date).toBe('2026-11-30');
+      expect(heatmap.weeks[0][0].inMonth).toBe(false);
+      expect(heatmap.weeks[0][0].count).toBe(0);
+
+      expect(heatmap.weeks[0][1].date).toBe('2026-12-01');
+      expect(heatmap.weeks[0][1].inMonth).toBe(true);
+      expect(heatmap.weeks[0][1].intensity).toBe(1);
+
+      const allCells = heatmap.weeks.flat();
+      const todayCell = allCells.find((c) => c.date === '2026-12-15');
+      expect(todayCell?.isToday).toBe(true);
+      expect(todayCell?.intensity).toBe(2);
+
+      const tripleCell = allCells.find((c) => c.date === '2026-12-20');
+      expect(tripleCell?.intensity).toBe(3);
+      expect(tripleCell?.isFuture).toBe(true);
+    });
+
+    it('buildMonthHeatmap maneja febrero en año bisiesto (29 días)', () => {
+      const heatmap = buildMonthHeatmap(
+        makeSessions(['2024-02-29']),
+        '2024-02-29'
+      );
+      expect(heatmap.monthLabel).toBe('Febrero 2024');
+      expect(heatmap.activeDays).toBe(1);
+      const inMonthCells = heatmap.weeks.flat().filter((c) => c.inMonth);
+      expect(inMonthCells).toHaveLength(29);
+      expect(inMonthCells[28].date).toBe('2024-02-29');
+      expect(inMonthCells[28].intensity).toBe(1);
     });
   });
 });

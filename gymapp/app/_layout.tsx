@@ -66,6 +66,13 @@ function RootNavigator() {
           headerBackTitle: 'Semana',
         }}
       />
+      <Stack.Screen
+        name="muscles"
+        options={{
+          title: 'Progreso muscular',
+          headerBackTitle: 'Inicio',
+        }}
+      />
     </Stack>
   );
 }
