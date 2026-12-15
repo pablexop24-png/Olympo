@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import 'expo-sqlite/localStorage/install';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 
@@ -10,13 +10,13 @@ const supabaseKey =
 
 if (!supabaseUrl || !supabaseKey) {
   throw new Error(
-    'Faltan las variables de entorno de Supabase. Verifica EXPO_PUBLIC_SUPABASE_URL y EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY (o EXPO_PUBLIC_SUPABASE_ANON_KEY) en gymapp/.env.'
+    'Faltan variables de entorno de Supabase. Configura EXPO_PUBLIC_SUPABASE_URL y EXPO_PUBLIC_SUPABASE_ANON_KEY (o EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY) en gymapp/.env.'
   );
 }
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
-    storage: typeof localStorage !== 'undefined' ? localStorage : undefined,
+    storage: AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
